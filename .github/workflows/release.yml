@@ -1,0 +1,219 @@
+name: Auto release
+
+on:
+    schedule:
+        - cron: "0 4 * * *"
+    workflow_dispatch:
+        inputs:
+            force:
+                description: Rebuild and replace assets even if release tags already exist
+                type: boolean
+                default: false
+
+permissions:
+    contents: write
+
+concurrency:
+    group: auto-release
+    cancel-in-progress: false
+
+jobs:
+    check-versions:
+        runs-on: ubuntu-latest
+        outputs:
+            android_version: ${{ steps.check.outputs.android_version }}
+            desktop_version: ${{ steps.check.outputs.desktop_version }}
+            build_android: ${{ steps.check.outputs.build_android }}
+            build_desktop: ${{ steps.check.outputs.build_desktop }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - name: Check Discord Phoenix versions and existing releases
+              id: check
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  FORCE: ${{ github.event.inputs.force == 'true' }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  read -r ANDROID_VER DESKTOP_VER < <(node -e '
+                      import { latestAlpha } from "./src/android/splits.ts";
+                      import { getDesktopPackage } from "./src/desktop/download.ts";
+                      const [android, desktop] = await Promise.all([
+                          latestAlpha(),
+                          getDesktopPackage("osx", "arm64")
+                      ]);
+                      console.log(android, desktop.version);
+                  ')
+                  echo "android_version=$ANDROID_VER" >> "$GITHUB_OUTPUT"
+                  echo "desktop_version=$DESKTOP_VER" >> "$GITHUB_OUTPUT"
+
+                  if [ "$FORCE" = "true" ] || ! gh release view "android-${ANDROID_VER}" >/dev/null 2>&1; then
+                      echo "build_android=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "build_android=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+                  if [ "$FORCE" = "true" ] || ! gh release view "desktop-${DESKTOP_VER}" >/dev/null 2>&1; then
+                      echo "build_desktop=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "build_desktop=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+    release-android:
+        needs: check-versions
+        if: needs.check-versions.outputs.build_android == 'true'
+        runs-on: ubuntu-latest
+        env:
+            ANDROID_VERSION: ${{ needs.check-versions.outputs.android_version }}
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - name: Build and sign Android APK
+              env:
+                  ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  test -n "${ANDROID_SIGNING_KEY:-}" || { echo "Missing ANDROID_SIGNING_KEY secret."; exit 1; }
+                  KEY_FILE="$RUNNER_TEMP/cli-signing-key.json"
+                  printf '%s' "$ANDROID_SIGNING_KEY" > "$KEY_FILE"
+                  chmod 600 "$KEY_FILE"
+                  APK="$RUNNER_TEMP/Discord-Phoenix-android-${ANDROID_VERSION}.apk"
+                  node scripts/patchAndroid.ts \
+                      --architecture arm64_v8a \
+                      --density xxhdpi \
+                      --language en \
+                      --package com.discord.phoenix \
+                      --key "$KEY_FILE" \
+                      --output "$APK" \
+                      --force
+                  (cd "$RUNNER_TEMP" && sha256sum "Discord-Phoenix-android-${ANDROID_VERSION}.apk" > "android-SHA256SUMS.txt")
+            - name: Publish Android GitHub Release
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  TAG="android-${ANDROID_VERSION}"
+                  APK="$RUNNER_TEMP/Discord-Phoenix-android-${ANDROID_VERSION}.apk"
+                  SUMS="$RUNNER_TEMP/android-SHA256SUMS.txt"
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release upload "$TAG" "$APK" "$SUMS" --clobber
+                  else
+                      gh release create "$TAG" "$APK" "$SUMS" \
+                          --title "Discord Phoenix Android ${ANDROID_VERSION}" \
+                          --notes "Automated build for Discord Phoenix Android \`${ANDROID_VERSION}\` (\`com.discord.phoenix\`, \`arm64_v8a\`, \`xxhdpi\`, \`en\`)." \
+                          --latest=false
+                  fi
+            - name: Clean signing key
+              if: always()
+              shell: bash
+              run: rm -f "$RUNNER_TEMP/cli-signing-key.json"
+
+    build-desktop:
+        needs: check-versions
+        if: needs.check-versions.outputs.build_desktop == 'true'
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { runner: macos-15, platform: osx, arch: arm64, updater: true }
+                    - { runner: macos-15-intel, platform: osx, arch: x64, updater: true }
+                    - { runner: ubuntu-latest, platform: linux, arch: x64, updater: true }
+                    - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, updater: true }
+                    - { runner: windows-latest, platform: win, arch: x64, updater: true }
+                    - { runner: windows-latest, platform: win, arch: arm64, updater: false }
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - name: Build macOS package
+              if: matrix.platform == 'osx'
+              env:
+                  PHOENIX_DISCORD_TEAM_ID: "53Q6R32WPB"
+                  PHOENIX_CODESIGN_IDENTITY: "-"
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  OUT="$RUNNER_TEMP/Discord Phoenix"
+                  node scripts/patchDesktop.ts --platform osx --architecture "${{ matrix.arch }}" --output "$OUT" --force
+                  VER=$(node -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).current.version)' "$OUT/current.json")
+                  ARCHIVE="$RUNNER_TEMP/Discord-Phoenix-${VER}-macos-${{ matrix.arch }}.zip"
+                  ditto -c -k --sequesterRsrc --keepParent "$OUT" "$ARCHIVE"
+                  mkdir -p "$RUNNER_TEMP/release-out"
+                  mv "$ARCHIVE" "$RUNNER_TEMP/release-out/"
+            - name: Build Linux package
+              if: matrix.platform == 'linux'
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  OUT="$RUNNER_TEMP/Discord Phoenix"
+                  node scripts/patchDesktop.ts --platform linux --architecture "${{ matrix.arch }}" --output "$OUT" --force
+                  VER=$(node -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).current.version)' "$OUT/current.json")
+                  ARCHIVE="$RUNNER_TEMP/release-out/Discord-Phoenix-${VER}-linux-${{ matrix.arch }}.tar.gz"
+                  mkdir -p "$RUNNER_TEMP/release-out"
+                  tar -czf "$ARCHIVE" -C "$RUNNER_TEMP" "Discord Phoenix"
+            - name: Build Windows package
+              if: matrix.platform == 'win'
+              env:
+                  PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT: ${{ secrets.PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT }}
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = "Stop"
+                  $out = Join-Path $env:RUNNER_TEMP "Discord Phoenix"
+                  $extra = @()
+                  if ("${{ matrix.updater }}" -ne "true" -or [string]::IsNullOrWhiteSpace($env:PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT)) {
+                      $extra += "--no-updater"
+                  }
+                  node scripts/patchDesktop.ts --platform win --architecture "${{ matrix.arch }}" --output "$out" --force @extra
+                  $pkg = node -e 'import { getDesktopPackage } from "./src/desktop/download.ts"; console.log((await getDesktopPackage("win", process.argv[1])).version)' "${{ matrix.arch }}"
+                  $releaseDir = Join-Path $env:RUNNER_TEMP "release-out"
+                  New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+                  $archive = Join-Path $releaseDir "Discord-Phoenix-${pkg}-win-${{ matrix.arch }}.zip"
+                  Compress-Archive -Path "$out" -DestinationPath $archive -Force
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+                  path: ${{ runner.temp }}/release-out/*
+
+    publish-desktop:
+        needs: [check-versions, build-desktop]
+        if: needs.check-versions.outputs.build_desktop == 'true'
+        runs-on: ubuntu-latest
+        env:
+            DESKTOP_VERSION: ${{ needs.check-versions.outputs.desktop_version }}
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  path: ${{ runner.temp }}/desktop-assets
+                  merge-multiple: true
+            - name: Generate checksums and publish Desktop GitHub Release
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  cd "$RUNNER_TEMP/desktop-assets"
+                  sha256sum * > SHA256SUMS.txt
+                  TAG="desktop-${DESKTOP_VERSION}"
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release upload "$TAG" * --clobber
+                  else
+                      gh release create "$TAG" * \
+                          --title "Discord Phoenix Desktop ${DESKTOP_VERSION}" \
+                          --notes "Automated desktop builds for Discord Phoenix \`${DESKTOP_VERSION}\`."
+                  fi

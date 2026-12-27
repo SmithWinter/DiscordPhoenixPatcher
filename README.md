@@ -99,3 +99,11 @@ Run the following command. Adjust the architecture, density, package name, and o
 ```sh
 node scripts/patchAndroid.ts --architecture arm64_v8a --density xxhdpi --language en --package com.discord.phoenix --output phoenix.apk
 ```
+
+### Automatic GitHub Releases & Obtainium
+
+The workflow in `.github/workflows/release.yml` checks Discord's official Phoenix channels daily (and supports manual `workflow_dispatch` with an optional `force` input):
+
+- Android builds are published under `android-<version>` using the repository secret `ANDROID_SIGNING_KEY` (the JSON contents of `cli-signing-key.json`) so updates keep the same signature and install over existing builds.
+- Desktop builds are published under `desktop-<version>` across macOS, Linux, and Windows. Windows x64 uses the updater when `PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT` is configured; otherwise it falls back to a manual `--no-updater` package. Windows ARM64 is always manual-only.
+- On Android, add `https://github.com/SmithWinter/DiscordPhoenixPatcher` in **Obtainium** and filter releases/assets for `Discord-Phoenix-android-.*\.apk` to receive update notifications and install updates in place.
