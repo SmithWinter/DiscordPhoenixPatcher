@@ -113,9 +113,12 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
             ? `Patching the existing build for ${platform} ${arch}…`
             : `Downloading the Phoenix desktop build for ${platform} ${arch}…`
     );
+    if (!input && !desktopPackage) {
+        desktopPackage = await getDesktopPackage(platform, arch);
+    }
     const { body, sha256, size } = input
         ? { ...(await openDesktopInput(input)), sha256: expectedSha256 }
-        : await downloadDesktopPackage(desktopPackage ?? (await getDesktopPackage(platform, arch)));
+        : await downloadDesktopPackage(desktopPackage!);
 
     const directory = await mkdtemp(join(tmpdir(), "discord-phoenix-"));
     try {
