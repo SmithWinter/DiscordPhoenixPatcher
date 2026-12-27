@@ -53,13 +53,13 @@ jobs:
                   echo "android_version=$ANDROID_VER" >> "$GITHUB_OUTPUT"
                   echo "desktop_version=$DESKTOP_VER" >> "$GITHUB_OUTPUT"
 
-                  if [ "$FORCE" = "true" ] || ! gh release view "android-${ANDROID_VER}" >/dev/null 2>&1; then
+                  if [ "$FORCE" = "true" ] || ! gh release view "android-${ANDROID_VER}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
                       echo "build_android=true" >> "$GITHUB_OUTPUT"
                   else
                       echo "build_android=false" >> "$GITHUB_OUTPUT"
                   fi
 
-                  if [ "$FORCE" = "true" ] || ! gh release view "desktop-${DESKTOP_VER}" >/dev/null 2>&1; then
+                  if [ "$FORCE" = "true" ] || ! gh release view "desktop-${DESKTOP_VER}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
                       echo "build_desktop=true" >> "$GITHUB_OUTPUT"
                   else
                       echo "build_desktop=false" >> "$GITHUB_OUTPUT"
@@ -107,10 +107,11 @@ jobs:
                   TAG="android-${ANDROID_VERSION}"
                   APK="$RUNNER_TEMP/Discord-Phoenix-android-${ANDROID_VERSION}.apk"
                   SUMS="$RUNNER_TEMP/android-SHA256SUMS.txt"
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                      gh release upload "$TAG" "$APK" "$SUMS" --clobber
+                  if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                      gh release upload "$TAG" "$APK" "$SUMS" --repo "$GITHUB_REPOSITORY" --clobber
                   else
                       gh release create "$TAG" "$APK" "$SUMS" \
+                          --repo "$GITHUB_REPOSITORY" \
                           --title "Discord Phoenix Android ${ANDROID_VERSION}" \
                           --notes "Automated build for Discord Phoenix Android \`${ANDROID_VERSION}\` (\`com.discord.phoenix\`, \`arm64_v8a\`, \`xxhdpi\`, \`en\`)." \
                           --latest=false
@@ -208,12 +209,14 @@ jobs:
               run: |
                   set -euo pipefail
                   cd "$RUNNER_TEMP/desktop-assets"
+                  rm -f SHA256SUMS.txt
                   sha256sum * > SHA256SUMS.txt
                   TAG="desktop-${DESKTOP_VERSION}"
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                      gh release upload "$TAG" * --clobber
+                  if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                      gh release upload "$TAG" * --repo "$GITHUB_REPOSITORY" --clobber
                   else
                       gh release create "$TAG" * \
+                          --repo "$GITHUB_REPOSITORY" \
                           --title "Discord Phoenix Desktop ${DESKTOP_VERSION}" \
                           --notes "Automated desktop builds for Discord Phoenix \`${DESKTOP_VERSION}\`."
                   fi
