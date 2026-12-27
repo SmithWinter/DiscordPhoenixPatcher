@@ -29,10 +29,21 @@ export class MissingPhoenixHostExperimentError extends Error {
     }
 }
 
-export class MissingPhoenixHostTableError extends MissingPhoenixHostExperimentError {
+export class MissingPhoenixHostTableError extends Error {
     constructor(experiment: string) {
         super(`Missing Phoenix host table for experiment ${experiment}.`);
     }
+}
+
+function isLongerExperimentMatch(bytes: Uint8Array, offset: number, experiment: string) {
+    return experiments.some(other => {
+        if (other.length <= experiment.length || !other.startsWith(experiment)) {
+            return false;
+        }
+        const suffix = utf8.encode(other.slice(experiment.length));
+        const start = offset + experiment.length;
+        return start + suffix.length <= bytes.length && suffix.every((byte, index) => bytes[start + index] === byte);
+    });
 }
 
 function experimentSlots(
@@ -45,6 +56,9 @@ function experimentSlots(
     const name = utf8.encode(experiment);
     const strings = new Set<number>();
     for (const offset of byteSequenceOffsets(rodata.bytes, name)) {
+        if (isLongerExperimentMatch(rodata.bytes, offset, experiment)) {
+            continue;
+        }
         strings.add(rodata.address + offset);
     }
     if (!strings.size) {
@@ -281,7 +295,7 @@ export function patchPhoenixHost(bytes: Bytes, abi: string) {
     }
 
     const evaluators = new Set<number>();
-    let present = false;
+    const detectedExperiments: string[] = [];
     for (const experiment of experiments) {
         let slots: Set<number>;
         try {
@@ -293,12 +307,12 @@ export function patchPhoenixHost(bytes: Bytes, abi: string) {
             }
             throw error;
         }
-        present = true;
+        detectedExperiments.push(experiment);
         for (const reference of patch.references(code, slots)) {
             evaluators.add(findFunction(reference, patch.returnTrue.length));
         }
     }
-    if (!present) {
+    if (!detectedExperiments.length) {
         throw new MissingPhoenixHostExperimentError();
     }
     if (!evaluators.size) {
@@ -309,8 +323,15 @@ export function patchPhoenixHost(bytes: Bytes, abi: string) {
     for (const evaluator of evaluators) {
         code.bytes.set(patch.returnTrue, evaluator);
     }
+    for (const evaluator of evaluators) {
+        if (!patch.returnTrue.every((byte, index) => code.bytes[evaluator + index] === byte)) {
+            throw new Error(`Failed to verify Phoenix host patch at evaluator ${evaluator.toString(16)} for ${abi}.`);
+        }
+    }
     return {
         offsets: [...evaluators].map(evaluator => code.bytes.byteOffset - bytes.byteOffset + evaluator),
-        length: patch.returnTrue.length
+        length: patch.returnTrue.length,
+        experiments: detectedExperiments,
+        evaluatorCount: evaluators.size
     };
 }

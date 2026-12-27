@@ -1,91 +1,20 @@
-import { createHash } from "node:crypto";
-import { createWriteStream, openAsBlob } from "node:fs";
-import { chmod, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { pipeline } from "node:stream/promises";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createBrotliDecompress } from "node:zlib";
 
-import { desktopFiles, type DesktopPatchOptions, desktopZip } from "../src/desktop/archive.ts";
-import {
-    type architectures,
-    downloadDesktopPackage,
-    getDesktopPackage,
-    isArchitecture,
-    isPlatform,
-    type platforms
-} from "../src/desktop/download.ts";
+import { type DesktopPatchOptions, desktopZip } from "../src/desktop/archive.ts";
+import { downloadDesktopPackage, getDesktopPackage, isArchitecture, isPlatform } from "../src/desktop/download.ts";
+import { checkOutput, openDesktopInput, prepareDesktopPackage, writeDesktopDirectory } from "../src/desktop/install.ts";
+import { managedDesktopZip, writeManagedDesktop } from "../src/desktop/managed.ts";
+import { assertUpdaterTarget } from "../src/desktop/support.ts";
+import { currentPatcherVersion } from "../src/desktop/updater.ts";
+import { parseHostVersion } from "../src/desktop/version.ts";
 import { writeArchive } from "./lib/archiveOutput.ts";
-import { checkOutput } from "./lib/output.ts";
-import { createProgressDisplay, trackBytes } from "./lib/progress.ts";
+import { createProgressDisplay } from "./lib/progress.ts";
 
 const progress = createProgressDisplay();
-
-async function extractDesktop(
-    tar: Blob,
-    platform: keyof typeof platforms,
-    arch: keyof typeof architectures,
-    directory: string,
-    options: DesktopPatchOptions
-) {
-    const total = tar.size;
-    for await (const { name, file, permissions, start } of desktopFiles(tar, platform, arch, options)) {
-        const parts = name.split("/");
-        if (process.platform === "win32" && parts.some(part => /[ .]$/.test(part))) {
-            throw new Error(`Invalid Windows file path: ${name}`);
-        }
-        const destination = join(directory, ...parts);
-        await mkdir(dirname(destination), { recursive: true });
-
-        const status = `Extracting ${name}`;
-        const stream = file.pipeThrough(
-            trackBytes(bytesRead => progress.update({ status, completed: start + bytesRead, total }))
-        );
-        await pipeline(stream, createWriteStream(destination));
-        await chmod(destination, permissions).catch(() => {});
-    }
-}
-
-async function writeDesktopDirectory(
-    tar: Blob,
-    platform: keyof typeof platforms,
-    arch: keyof typeof architectures,
-    destination: string,
-    force: boolean,
-    options: DesktopPatchOptions
-) {
-    const stagingDirectory = await mkdtemp(join(dirname(destination), ".discord-phoenix-"));
-    const staging = join(stagingDirectory, "app");
-    const backup = join(stagingDirectory, "previous");
-    let keepBackup = false;
-    try {
-        await extractDesktop(tar, platform, arch, staging, options);
-        const replacing = checkOutput(destination, force, "directory");
-        if (replacing) {
-            await rename(destination, backup);
-        }
-        try {
-            await rename(staging, destination);
-        } catch (error) {
-            if (replacing) {
-                try {
-                    await rename(backup, destination);
-                } catch (restoreError) {
-                    keepBackup = true;
-                    throw new Error(`Could not replace or restore ${destination}. Previous output is at ${backup}.`, {
-                        cause: new AggregateError([error, restoreError])
-                    });
-                }
-            }
-            throw error;
-        }
-    } finally {
-        if (!keepBackup) {
-            await rm(stagingDirectory, { recursive: true, force: true });
-        }
-    }
-}
 
 function parseSha256(value: string) {
     if (/^[a-f0-9]{64}$/i.test(value)) {
@@ -101,20 +30,6 @@ function parseSha256(value: string) {
     throw new Error("--sha256 must be a 64-character hex digest or a sha256-<base64> SRI hash.");
 }
 
-async function openLocalArchive(input: string, sha256?: string) {
-    const path = resolve(input);
-    const info = await stat(path).catch(() => undefined);
-    if (!info?.isFile()) {
-        throw new Error(`Input archive not found: ${input}`);
-    }
-    const archive = await openAsBlob(path);
-    return {
-        body: archive.stream(),
-        sha256,
-        size: archive.size
-    };
-}
-
 async function main() {
     const { values } = parseArgs({
         options: {
@@ -123,8 +38,11 @@ async function main() {
             input: { type: "string" },
             sha256: { type: "string" },
             output: { type: "string" },
+            version: { type: "string" },
+            "updater-binary": { type: "string" },
             force: { type: "boolean", short: "f", default: false },
             "no-experiments": { type: "boolean" },
+            "no-updater": { type: "boolean" },
             help: { type: "boolean", short: "h" }
         }
     });
@@ -137,6 +55,9 @@ Without --input, downloads the latest Phoenix build for this computer's platform
 With --input, patches an already downloaded full.distro archive instead, which also works offline.
 --sha256 accepts a hex digest or an SRI hash (sha256-…) and verifies the input archive.
 --no-experiments skips the optional patch that enables Experiments in Settings.
+--no-updater writes the legacy app-only output without the self-update launcher.
+--updater-binary uses a prebuilt target launcher for cross-platform builds.
+--version is required with --input when the updater is enabled.
 Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
 --force, -f replaces the existing output ZIP or the entire output directory.`.trim()
         );
@@ -161,6 +82,14 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
     if (values.sha256 && !values.input) {
         throw new Error("--sha256 cannot be used without --input");
     }
+    if (values.input && !values["no-updater"] && !values.version) {
+        throw new Error(
+            "--version is required with --input when the updater is enabled. Use --no-updater for legacy output."
+        );
+    }
+    if (!values["no-updater"]) {
+        assertUpdaterTarget(platform, arch);
+    }
 
     const expectedSha256 = values.sha256 ? parseSha256(values.sha256) : undefined;
     const input = values.input;
@@ -177,7 +106,7 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
     }
     const destination = resolve(output);
     const zip = output.toLowerCase().endsWith(".zip");
-    checkOutput(destination, values.force, zip ? "file" : "directory");
+    await checkOutput(destination, values.force, zip ? "file" : "directory");
 
     progress.message(
         input
@@ -185,35 +114,21 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
             : `Downloading the Phoenix desktop build for ${platform} ${arch}…`
     );
     const { body, sha256, size } = input
-        ? await openLocalArchive(input, expectedSha256)
+        ? { ...(await openDesktopInput(input)), sha256: expectedSha256 }
         : await downloadDesktopPackage(desktopPackage ?? (await getDesktopPackage(platform, arch)));
 
     const directory = await mkdtemp(join(tmpdir(), "discord-phoenix-"));
     try {
-        const tarPath = join(directory, "full.tar");
-        const hash = createHash("sha256");
         const downloadStatus = input ? "Reading and unpacking the build" : "Downloading and unpacking the build";
         progress.message(downloadStatus);
-        const checked = body.pipeThrough(
-            trackBytes(
-                completed => progress.update({ status: downloadStatus, completed, total: size }),
-                chunk => hash.update(chunk)
-            )
+        const prepared = await prepareDesktopPackage(
+            { body, sha256, size },
+            directory,
+            progress.update,
+            downloadStatus
         );
-        await pipeline(checked, createBrotliDecompress(), createWriteStream(tarPath));
-        const digest = hash.digest("hex");
-        if (sha256) {
-            progress.message("Verifying the SHA-256…");
-            if (digest !== sha256) {
-                throw new Error(
-                    input
-                        ? "The input archive does not match the expected SHA-256 digest."
-                        : "The downloaded package does not match Discord's SHA-256 digest."
-                );
-            }
-        }
 
-        const tar = await openAsBlob(tarPath);
+        const tar = await openAsBlob(prepared.tarPath);
         const options: DesktopPatchOptions = {
             experiments: !values["no-experiments"],
             onProgress: progress.update,
@@ -222,7 +137,61 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
                 console.warn(message);
             }
         };
-        if (zip) {
+        if (!values["no-updater"]) {
+            const launcher = values["updater-binary"]
+                ? resolve(values["updater-binary"])
+                : (
+                      await import("./buildUpdater.ts").then(({ buildUpdater }) =>
+                          buildUpdater({
+                              platform,
+                              arch,
+                              output: join(directory, platform === "win" ? "Discord Phoenix.exe" : "Discord Phoenix")
+                          })
+                      )
+                  ).output;
+            const packageInfo = desktopPackage ?? {
+                hostVersion: parseHostVersion(values.version!),
+                version: values.version!,
+                url: new URL("https://development.dl2.discordapp.net/"),
+                sha256: prepared.sha256,
+                size: prepared.size,
+                filename: basename(destination)
+            };
+            if (zip) {
+                progress.message("Building the managed update-enabled ZIP…");
+                const managedRoot = join(directory, "managed");
+                await writeManagedDesktop({
+                    tar,
+                    destination: managedRoot,
+                    force: false,
+                    launcher,
+                    platform,
+                    arch,
+                    package: packageInfo,
+                    experiments: options.experiments ?? true,
+                    patcherVersion: currentPatcherVersion,
+                    onProgress: progress.update,
+                    onWarning: options.onWarning
+                });
+                const archive = await managedDesktopZip(managedRoot);
+                await writeArchive(archive, destination, values.force, "Writing the ZIP", progress.update);
+            } else {
+                progress.message("Building the managed update-enabled installation…");
+                await writeManagedDesktop({
+                    tar,
+                    destination,
+                    force: values.force,
+                    launcher,
+                    platform,
+                    arch,
+                    package: packageInfo,
+                    experiments: options.experiments ?? true,
+                    patcherVersion: currentPatcherVersion,
+                    onProgress: progress.update,
+                    onWarning: options.onWarning
+                });
+            }
+        } else if (zip) {
             progress.message("Patching and compressing the app…");
             const archive = await desktopZip(tar, platform, arch, options);
             const writeStatus = "Writing the ZIP";
@@ -234,7 +203,7 @@ Saves the patched app to a directory. Use --output FILE.zip to write a ZIP.
         }
         progress.update({ status: "Desktop patch complete", completed: 1, total: 1 });
         progress.finish();
-        if (platform === "osx") {
+        if (platform === "osx" && values["no-updater"]) {
             console.warn("Patching invalidates Discord's code signature. macOS may refuse to run the modified app.");
         }
         console.log(output);

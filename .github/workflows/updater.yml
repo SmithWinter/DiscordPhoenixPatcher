@@ -1,0 +1,61 @@
+name: Desktop updater
+
+on:
+    push:
+    pull_request:
+    workflow_dispatch:
+
+jobs:
+    unit:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm test
+
+    native-launcher:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { runner: windows-latest, platform: win, arch: x64, suffix: .exe }
+                    - { runner: macos-14, platform: osx, arch: arm64, suffix: "" }
+                    - { runner: macos-13, platform: osx, arch: x64, suffix: "" }
+                    - { runner: ubuntu-latest, platform: linux, arch: x64, suffix: "" }
+                    - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, suffix: "" }
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm test:unit
+            - name: Build the native SEA launcher
+              shell: bash
+              run: node scripts/buildUpdater.ts --platform "${{ matrix.platform }}" --architecture "${{ matrix.arch }}" --output "$RUNNER_TEMP/Discord Phoenix${{ matrix.suffix }}"
+            - name: Run the launcher without using Node as the application runtime
+              shell: bash
+              run: '"$RUNNER_TEMP/Discord Phoenix${{ matrix.suffix }}" --help'
+
+    windows-arm64-release-gate:
+        if: github.event_name == 'workflow_dispatch'
+        runs-on: [self-hosted, windows, arm64]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 26.15.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm test:unit
+            - run: node scripts/buildUpdater.ts --platform win --architecture arm64 --output "$env:RUNNER_TEMP\\Discord Phoenix.exe"
+            - run: '& "$env:RUNNER_TEMP\\Discord Phoenix.exe" --help'

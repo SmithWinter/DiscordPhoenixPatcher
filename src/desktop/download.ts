@@ -1,6 +1,37 @@
 export const platforms = { linux: "Linux", osx: "macOS", win: "Windows" };
 export const architectures = { x64: "x64", arm64: "ARM64" };
 
+const maxManifestBytes = 64 * 1024;
+
+async function readManifest(response: Response) {
+    if (!response.body) {
+        throw new Error("Discord's desktop manifest has no body.");
+    }
+    const length = response.headers.get("content-length");
+    if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxManifestBytes)) {
+        await response.body.cancel();
+        throw new Error("Discord's desktop manifest is too large.");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let body = "";
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        size += value.byteLength;
+        if (size > maxManifestBytes) {
+            await reader.cancel();
+            throw new Error("Discord's desktop manifest is too large.");
+        }
+        body += decoder.decode(value, { stream: true });
+    }
+    body += decoder.decode();
+    return JSON.parse(body) as unknown;
+}
+
 export function isPlatform(value: string): value is keyof typeof platforms {
     return Object.hasOwn(platforms, value);
 }
@@ -21,7 +52,7 @@ export async function getDesktopPackage(
         throw new Error(`Discord's desktop manifest returned HTTP ${response.status}.`);
     }
 
-    const { full } = (await response.json()) as {
+    const { full } = (await readManifest(response)) as {
         full: {
             host_version: number[];
             package_sha256: string;
@@ -50,6 +81,8 @@ export async function getDesktopPackage(
     }
 
     return {
+        hostVersion: [...full.host_version],
+        version,
         url,
         sha256: full.package_sha256,
         size: full.package_size,

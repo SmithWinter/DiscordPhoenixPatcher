@@ -100,6 +100,10 @@
             together!
         </p>
         <p>
+            Browser downloads contain the patched app only and do not include automatic updates. Build locally with the
+            CLI to include the self-update launcher.
+        </p>
+        <p>
             Run the app by opening
             <strong>
                 {#if platform === "osx"}

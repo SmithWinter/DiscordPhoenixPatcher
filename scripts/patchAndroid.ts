@@ -83,7 +83,7 @@ async function main() {
     validatePackage(values.package);
     const output = values.output ?? values.package + ".apk";
     const destination = resolve(output);
-    checkOutput(destination, values.force);
+    await checkOutput(destination, values.force);
 
     const splits = selectedSplits(values.architecture, values.density, values.language);
     let files: Blob[];

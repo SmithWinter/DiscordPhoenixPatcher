@@ -1,16 +1,30 @@
 import { patchPhoenixHost } from "../native/host.ts";
-import { type Bytes, text } from "../shared/binary.ts";
+import { type Bytes, text, utf8 } from "../shared/binary.ts";
 import type { Progress } from "../shared/progress.ts";
 import { compressFile, type Entry, pack, storeFile } from "../shared/zip.ts";
 import type { architectures, platforms } from "./download.ts";
 import { patchExperimentSettings } from "./experiments/settings.ts";
 import { patchBuildExpiry } from "./expiry.ts";
 
-const executables = {
-    linux: ["bin/DiscordDevelopment", "bin/discord-phoenix"],
-    osx: ["Discord Development.app/Contents/MacOS/Discord Development", "Discord Phoenix.app/Contents/MacOS/Discord"],
-    win: ["DiscordDevelopment.exe", "Discord.exe"]
+export const desktopExecutablePaths = {
+    linux: ["bin/DiscordDevelopment", "bin/discord-phoenix", "Discord Phoenix", "bin/Discord Phoenix"],
+    osx: [
+        "Discord Development.app/Contents/MacOS/Discord Development",
+        "Discord Phoenix.app/Contents/MacOS/Discord",
+        "Discord Phoenix.app/Contents/MacOS/Discord Phoenix",
+        "Discord Phoenix.app/Contents/MacOS/Discord Development"
+    ],
+    win: ["DiscordDevelopment.exe", "Discord.exe", "Discord Phoenix.exe"]
 };
+
+export const defaultArchiveLimits = {
+    maxFileBytes: 1024 * 1024 * 1024,
+    maxTotalBytes: 4 * 1024 * 1024 * 1024,
+    maxFiles: 10_000,
+    maxPathBytes: 1024
+};
+
+export type ArchiveLimits = typeof defaultArchiveLimits;
 
 const hostAbi = {
     x64: "x86_64",
@@ -19,8 +33,12 @@ const hostAbi = {
 
 export interface DesktopPatchOptions {
     experiments?: boolean;
+    strict?: boolean;
+    patch?: boolean;
+    limits?: Partial<ArchiveLimits>;
     onProgress?: (progress: Progress) => void;
     onWarning?: (message: string) => void;
+    onHostPatch?: (report: ReturnType<typeof patchPhoenixHost>) => void;
 }
 
 function readTar(reader: ReadableStreamDefaultReader<Bytes>) {
@@ -93,17 +111,53 @@ function octalField(bytes: Uint8Array) {
     if (!/^[0-7]+$/.test(field)) {
         throw new Error("Invalid number in the desktop tar header.");
     }
-    return parseInt(field, 8);
+    const value = Number.parseInt(field, 8);
+    if (!Number.isSafeInteger(value)) {
+        throw new Error("Unsafe number in the desktop tar header.");
+    }
+    return value;
+}
+
+function normalizedFileName(name: string, platform: keyof typeof platforms) {
+    const normalized = name.normalize("NFC");
+    return platform === "linux" ? normalized : normalized.toLowerCase();
+}
+
+function assertValidFileName(name: string, platform: keyof typeof platforms, limits: ArchiveLimits) {
+    if (utf8Length(name) > limits.maxPathBytes) {
+        throw new Error(`Desktop file path is too long: ${name.slice(0, 128)}`);
+    }
+    if (
+        platform === "win" &&
+        name.split("/").some(part => /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))
+    ) {
+        throw new Error(`Windows reserved file path: ${name}`);
+    }
+}
+
+function utf8Length(value: string) {
+    return utf8.encode(value).byteLength;
 }
 
 export async function* desktopFiles(
     tar: Blob | ReadableStream<Bytes>,
     platform: keyof typeof platforms,
     arch: keyof typeof architectures,
-    { experiments = true, onProgress, onWarning }: DesktopPatchOptions = {}
+    {
+        experiments = true,
+        strict = false,
+        patch = true,
+        limits: requestedLimits,
+        onProgress,
+        onWarning,
+        onHostPatch
+    }: DesktopPatchOptions = {}
 ) {
-    const executablePaths = executables[platform];
+    const executablePaths = desktopExecutablePaths[platform];
+    const limits = { ...defaultArchiveLimits, ...requestedLimits };
     const names = new Set<string>();
+    let fileCount = 0;
+    let extractedBytes = 0;
     const total = tar instanceof Blob ? tar.size : 0;
     const reader = (tar instanceof Blob ? tar.stream() : tar).getReader();
     const input = readTar(reader);
@@ -128,6 +182,9 @@ export async function* desktopFiles(
             const type = header[156];
             if (type === 0x4c) {
                 // Discord uses GNU long-name records for paths inside the macOS bundle.
+                if (size > limits.maxPathBytes) {
+                    throw new Error("Desktop long-name record is too large.");
+                }
                 longName = stringField(await input.readBytes(size));
                 await input.skip(padding);
                 continue;
@@ -141,22 +198,37 @@ export async function* desktopFiles(
             if ((type !== 0 && type !== 0x30) || !path.startsWith("files/")) {
                 throw new Error(`Unexpected desktop tar entry: ${path}`);
             }
-            const name = path.slice("files/".length);
+            const name = path.slice("files/".length).normalize("NFC");
             const parts = name.split("/");
-            if (parts.some(part => !part || part === "." || part === "..") || /[\\:\0]/.test(name) || names.has(name)) {
+            const normalizedName = normalizedFileName(name, platform);
+            if (
+                parts.some(part => !part || part === "." || part === "..") ||
+                /[\\:\0]/.test(name) ||
+                names.has(normalizedName)
+            ) {
                 throw new Error(`Invalid or duplicate desktop file: ${name}`);
             }
-            names.add(name);
+            assertValidFileName(name, platform, limits);
+            names.add(normalizedName);
+            fileCount++;
+            extractedBytes += size;
+            if (fileCount > limits.maxFiles || size > limits.maxFileBytes || extractedBytes > limits.maxTotalBytes) {
+                throw new Error("Desktop archive exceeds the configured extraction limits.");
+            }
 
             let file: ReadableStream<Bytes>;
-            if (executablePaths.includes(name)) {
+            if (patch && executablePaths.includes(name)) {
                 onProgress?.({ status: `Patching ${name}`, completed: start, total });
                 const bytes = await input.readBytes(size);
-                patchPhoenixHost(bytes, hostAbi[arch]);
+                const hostReport = patchPhoenixHost(bytes, hostAbi[arch]);
+                onHostPatch?.(hostReport);
                 try {
                     patchBuildExpiry(bytes);
                 } catch (error) {
                     const reason = error instanceof Error ? error.message : String(error);
+                    if (strict) {
+                        throw new Error(`Could not disable build expiry in ${name}. ${reason}`, { cause: error });
+                    }
                     onWarning?.(`Could not disable build expiry in ${name}. ${reason}`);
                 }
                 if (experiments) {
@@ -186,7 +258,7 @@ export async function* desktopFiles(
             yield { name, file, permissions, start };
             await input.skip(padding);
         }
-        if (!executablePaths.some(path => names.has(path))) {
+        if (!executablePaths.some(path => names.has(normalizedFileName(path, platform)))) {
             throw new Error(`The archive is missing ${executablePaths.join(" or ")}.`);
         }
         // Consume any trailing tar padding so a failed download still rejects the build.

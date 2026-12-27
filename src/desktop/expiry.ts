@@ -62,6 +62,18 @@ export function patchBuildExpiry(bytes: Bytes) {
                 matches.push(offset + branch);
             }
         }
+        const patchedGuard = Uint8Array.from(guard);
+        if (arm64) {
+            patchedGuard.set(uint32(0xd503201f), branch);
+        } else if (guard[branch] === 0x75) {
+            patchedGuard[branch] = 0xeb;
+        } else {
+            patchedGuard.set([0x90, 0x90], branch);
+        }
+        const alreadyPatched = [...byteSequenceOffsets(code, patchedGuard)].length === 1;
+        if (matches.length === 0 && alreadyPatched) {
+            return undefined;
+        }
         if (matches.length !== 1) {
             throw new Error("Could not uniquely identify the Phoenix build expiry checks.");
         }
@@ -70,6 +82,9 @@ export function patchBuildExpiry(bytes: Bytes) {
 
     // Take each function's existing disabled path. Only the ELF x64 state check jumps to it.
     for (const branch of branches) {
+        if (branch === undefined) {
+            continue;
+        }
         if (arm64) {
             code.set(uint32(0xd503201f), branch);
         } else if (code[branch] === 0x75) {
@@ -78,4 +93,8 @@ export function patchBuildExpiry(bytes: Bytes) {
             code.set([0x90, 0x90], branch);
         }
     }
+    return {
+        offsets: branches.filter((branch): branch is number => branch !== undefined),
+        alreadyPatched: branches.every(branch => branch === undefined)
+    };
 }

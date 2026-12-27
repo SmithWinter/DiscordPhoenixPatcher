@@ -1,4 +1,4 @@
-import { MissingPhoenixHostExperimentError, patchPhoenixHost } from "../native/host.ts";
+import { MissingPhoenixHostExperimentError, MissingPhoenixHostTableError, patchPhoenixHost } from "../native/host.ts";
 import type { Progress } from "../shared/progress.ts";
 import { type Entry, pack, readZip, replaceEntry, unpack } from "../shared/zip.ts";
 import { patchPhoenix } from "./dex.ts";
@@ -31,7 +31,12 @@ export async function buildApk(
             try {
                 patchPhoenixHost(bytes, abi);
             } catch (error) {
-                if (error instanceof MissingPhoenixHostExperimentError && entry === host && app) {
+                if (
+                    (error instanceof MissingPhoenixHostExperimentError ||
+                        error instanceof MissingPhoenixHostTableError) &&
+                    entry === host &&
+                    app
+                ) {
                     continue;
                 }
                 throw new Error(`${entry.name}: ${error instanceof Error ? error.message : error}`, { cause: error });

@@ -1,4 +1,5 @@
 ---
+import phoenixIcon from "../../../assets/discord-phoenix-icon.png";
 import DesktopDownload from "../components/DesktopDownload.svelte";
 import DetailsCard from "../components/DetailsCard.svelte";
 import DownloadForm from "../components/DownloadForm.svelte";
@@ -10,11 +11,15 @@ import DownloadForm from "../components/DownloadForm.svelte";
         <meta charset="utf-8" />
         <meta name="color-scheme" content="light dark" />
         <meta name="viewport" content="width=device-width" />
+        <link rel="icon" type="image/png" href={phoenixIcon.src} />
         <title>Discord Phoenix Patcher</title>
     </head>
     <body>
         <header>
-            <h1>Discord Phoenix Patcher</h1>
+            <div class="brand">
+                <img src={phoenixIcon.src} alt="" width="44" height="44" />
+                <h1>Discord Phoenix Patcher</h1>
+            </div>
             <a href="https://github.com/Vendicated/DiscordPhoenixPatcher">Source code</a>
         </header>
         <main>
@@ -25,7 +30,7 @@ import DownloadForm from "../components/DownloadForm.svelte";
             >
                 <ol class="setup-steps">
                     <li>
-                        Install <a href="https://nodejs.org/en/download">Node.js 24 or newer</a>
+                        Install <a href="https://nodejs.org/en/download">Node.js 26 or newer</a>
                     </li>
                     <li>
                         Download and extract the{" "}
@@ -40,8 +45,8 @@ import DownloadForm from "../components/DownloadForm.svelte";
                     <h3>Build for Desktop</h3>
                     <p>
                         Run the following command. Once done, it will print the folder containing the built app. Move
-                        this folder to a location you can easily access. Open the app by running the Discord Development
-                        executable.
+                        this folder to a location you can easily access. Open the app through the Discord Phoenix
+                        launcher to receive automatic updates.
                         <code>node scripts/patchDesktop.ts</code>
                     </p>
                 </section>
@@ -114,6 +119,18 @@ import DownloadForm from "../components/DownloadForm.svelte";
         justify-content: space-between;
         gap: 0.75rem 1rem;
         margin-bottom: 1.25rem;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .brand img {
+        width: 2.75rem;
+        height: 2.75rem;
+        border-radius: 0.75rem;
     }
 
     h1 {

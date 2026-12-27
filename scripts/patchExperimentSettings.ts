@@ -28,7 +28,7 @@ async function main() {
     }
 
     const destination = resolve(output);
-    checkOutput(destination, values.force);
+    await checkOutput(destination, values.force);
     const mode = (await stat(input)).mode & 0o777;
     const bytes = await readFile(input);
     const stagingDirectory = await mkdtemp(join(dirname(destination), ".phoenix-experiments-"));
