@@ -3,7 +3,9 @@
   <h1>Discord Phoenix Patcher</h1>
   <p><strong>Tải, vá và tự động cập nhật Discord Phoenix trên Desktop (Windows, macOS, Linux) và Android.</strong></p>
   <p>
-    <a href="docs/Discord-Phoenix-Patcher-Gioi-Thieu.pdf"><strong>📄 Tài liệu PDF đầy đủ (6 trang A4)</strong></a>
+    <a href="docs/Discord-Phoenix-Patcher-Gioi-Thieu.pdf"><strong>📄 PDF Tiếng Việt (6 trang A4)</strong></a>
+    ·
+    <a href="docs/Discord-Phoenix-Patcher-Overview-EN.pdf"><strong>📄 English PDF (6 pages A4)</strong></a>
     ·
     <a href="https://discord-phoenix-patcher.vendicated.workers.dev/">Website trực tuyến</a>
     ·
@@ -243,3 +245,40 @@ pnpm dev
 - **Bản ZIP từ website không có Auto-Updater:** Muốn tự động cập nhật và rollback, hãy build bằng CLI hoặc tải từ GitHub Releases.
 - **Quyền Micro & Camera trên macOS:** Nếu bọc thêm app wrapper bên ngoài bundle quản lý, wrapper đó phải khai báo đủ `NSMicrophoneUsageDescription`, `NSCameraUsageDescription` và entitlements `com.apple.security.device.audio-input` / `com.apple.security.device.camera`.
 - **Windows ARM64:** Hiện vẫn ở chế độ cập nhật thủ công (`--no-updater`).
+
+---
+
+## English
+
+> Full 6-page A4 guide with illustrations and vector architecture diagrams: **[Discord-Phoenix-Patcher-Overview-EN.pdf](docs/Discord-Phoenix-Patcher-Overview-EN.pdf)**
+
+**Discord Phoenix Patcher** downloads official **Discord Phoenix** builds (Discord's GPU-accelerated native Rust client) from Discord's servers and patches them locally for **Desktop** (Windows, macOS, Linux) and **Android**:
+
+- **Removes the account access gate** ([`src/native/host.ts`](src/native/host.ts), [`src/android/dex.ts`](src/android/dex.ts)) and **disables the 14-day local build expiry timer** ([`src/desktop/expiry.ts`](src/desktop/expiry.ts)).
+- **Enables Experiments in Settings** by default (skip with `--no-experiments`), while preserving bundle IDs and user data ([`src/desktop/brand.ts`](src/desktop/brand.ts)).
+- **Self-contained SEA Auto-Updater** on Desktop CLI (macOS `arm64`/`x64`, Linux `x64`/`arm64`, Windows `x64` when Authenticode thumbprint is set) with publisher verification, `com.apple.security.*` entitlement preservation, atomic activation, and `--rollback`.
+- **Android APK & Obtainium:** merges split APKs under a custom package name (`com.discord.phoenix`), fixes the 361.4+ restart logout bug, and publishes signed releases for in-place Obtainium updates (filter: `Discord-Phoenix-android-.*\.apk`).
+
+### Quick Start
+
+Requires **Node.js 26+**:
+
+```sh
+# Desktop (with Auto-Updater & Experiments)
+node scripts/patchDesktop.ts
+
+# Check / update / rollback
+node scripts/updateDesktop.ts --check
+node scripts/updateDesktop.ts --no-launch
+node scripts/updateDesktop.ts --rollback
+
+# Android APK
+node scripts/patchAndroid.ts \
+  --architecture arm64_v8a \
+  --density xxhdpi \
+  --language en \
+  --package com.discord.phoenix \
+  --output phoenix.apk
+```
+
+> Browser ZIP downloads are app-only (no auto-updater). On macOS, if wrapped inside an outer launcher `.app`, that wrapper must declare `NSMicrophoneUsageDescription`, `NSCameraUsageDescription`, and `audio-input`/`camera` entitlements. Windows ARM64 is currently manual-only (`--no-updater`).
