@@ -1,109 +1,245 @@
-# [Discord Phoenix Patcher](https://discord-phoenix-patcher.vendicated.workers.dev/)
+<div align="center">
+  <img src="assets/discord-phoenix-icon.png" alt="Discord Phoenix" width="88" />
+  <h1>Discord Phoenix Patcher</h1>
+  <p><strong>Tải, vá và tự động cập nhật Discord Phoenix trên Desktop (Windows, macOS, Linux) và Android.</strong></p>
+  <p>
+    <a href="docs/Discord-Phoenix-Patcher-Gioi-Thieu.pdf"><strong>📄 Tài liệu PDF đầy đủ (6 trang A4)</strong></a>
+    ·
+    <a href="https://discord-phoenix-patcher.vendicated.workers.dev/">Website trực tuyến</a>
+    ·
+    <a href="https://github.com/Vendicated/DiscordPhoenixPatcher">Repo gốc</a>
+  </p>
+</div>
 
-A tool to get a working Discord Phoenix build for both desktop and Android platforms.
+<p align="center">
+  <img src="assets/docs/hero-phoenix.jpg" alt="Minh hoạ Discord Phoenix" width="100%" />
+</p>
 
-It downloads Phoenix from Discord's server, then applies a patch to remove the account access gate.
+> Cẩm nang tổng quan về công cụ tải, vá và tự động cập nhật **Discord Phoenix** (client thế hệ mới do Discord phát triển, hiện đang giới hạn truy cập) — kèm sơ đồ cấu trúc kỹ thuật và so sánh với **Discord thường (Electron)**.
 
-## Website
+---
 
-You can use the live instance at https://discord-phoenix-patcher.vendicated.workers.dev/
+## 1. Discord Phoenix Patcher là gì?
 
-Or run it yourself with
+**Discord Phoenix Patcher** là công cụ mã nguồn mở tải trực tiếp các bản build **Discord Phoenix** từ máy chủ chính thức của Discord, rồi áp dụng các bản vá nhị phân ngay trên thiết bị của bạn để dùng ổn định trên **Desktop** và **Android**.
 
-```sh
-pnpm dev
+Có 3 cách sử dụng:
+
+| Cách dùng                   | Mô tả                                                                                                                                                                                                                         |
+| :-------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Website trực tiếp**       | Chạy ngay trên trình duyệt tại [discord-phoenix-patcher.vendicated.workers.dev](https://discord-phoenix-patcher.vendicated.workers.dev/). Xuất nhanh ZIP Desktop hoặc APK Android (app-only, không kèm launcher tự cập nhật). |
+| **CLI trên máy (Node 26+)** | Lựa chọn khuyến nghị: build nhanh, hỗ trợ offline (`--input full.distro`) và đóng gói kèm launcher SEA tự động cập nhật có kiểm chứng.                                                                                        |
+| **GitHub Releases**         | Workflow tự động kiểm tra bản mới mỗi ngày qua [`.github/workflows/release.yml`](.github/workflows/release.yml), đóng gói 6 cấu hình Desktop và ký cố định Android APK để cập nhật trực tiếp qua **Obtainium**.               |
+
+### Kiến trúc: Discord thường (Electron) vs Discord Phoenix (Rust + GPU)
+
+<p align="center">
+  <img src="assets/docs/compare-engines.jpg" alt="So sánh engine Electron và Native GPU" width="100%" />
+</p>
+
+```mermaid
+flowchart LR
+  subgraph E["Discord thường · Electron Desktop"]
+    direction TB
+    E1["Giao diện Web (React / JS / CSS DOM)"] --> E2["Chromium (Blink / V8) + Node.js Runtime"]
+    E2 --> E3["Electron Main · GPU Helper · Audio/Video"]
+    E3 --> E4["Hệ điều hành (RAM / CPU nền cao hơn)"]
+  end
+
+  subgraph P["Discord Phoenix · Rust + GPU (qua Patcher)"]
+    direction TB
+    P1["Giao diện Native tăng tốc GPU (GPUI / Rust)"] --> P2["Rust Core & Native Modules (+ CEF phụ nếu cần)"]
+    P2 --> P3["Lớp vá Patcher: Gỡ Gate · Tắt Expiry · Mở Experiments"]
+    P3 --> P4["Hệ điều hành (nhẹ hơn, mượt hơn)"]
+  end
 ```
 
-## Run the patcher locally
+> **Lưu ý về kiến trúc:** Giao diện chính của Phoenix được viết lại theo hướng native tăng tốc GPU thay vì chạy toàn bộ trên Electron như Discord thường. Tuy nhiên, gói macOS vẫn đính kèm `Chromium Embedded Framework.framework` (CEF) cho một số thành phần phụ/webview khi cần.
 
-1. Install [Node.js](https://nodejs.org/en/download) 26 or newer.
-2. Download the [source code](https://github.com/Vendicated/DiscordPhoenixPatcher/archive/refs/heads/main.zip) and extract it.
-3. Open a terminal in the extracted folder.
+---
 
-### Building for Desktop
+## 2. So sánh Discord Phoenix (qua Patcher) với Discord thường
 
-Run the following command. Once done, it will print the folder containing the built app. Move this to a place you can remember, but keep all files together! Open the app by running the appropriate executable for your platform.
+| Tiêu chí                    | Discord thường (Electron)                                                         | Discord Phoenix (qua Patcher)                                                                      |
+| :-------------------------- | :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **Kiến trúc lõi**           | Electron (Chromium + Node.js) đóng gói toàn bộ giao diện như một trình duyệt web. | Client native viết bằng Rust với render tăng tốc GPU (nhẹ hơn; CEF vẫn đi kèm cho thành phần phụ). |
+| **Tài nguyên RAM / CPU**    | Tiêu thụ cao hơn khi mở nhiều server, GIF động, voice/video kéo dài.              | Tối ưu hơn đáng kể ở trạng thái chờ và khi chuyển đổi nhiều kênh liên tục.                         |
+| **Độ mượt giao diện**       | Có thể khựng nhẹ trên server lớn hoặc danh sách emoji dày đặc.                    | Animation, cuộn tin nhắn và thao tác chuyển màn hình phản hồi tức thì hơn.                         |
+| **Quyền truy cập**          | Công khai cho mọi tài khoản Discord.                                              | Bản gốc bị khóa theo tài khoản; Patcher **gỡ bỏ access gate** để dùng sớm.                         |
+| **Thời hạn bản build**      | Không giới hạn thời gian chạy cục bộ.                                             | Bản Development gốc có bộ đếm hết hạn 14 ngày; Patcher **đã vô hiệu hóa**.                         |
+| **Panel Experiments**       | Bị ẩn đối với người dùng thông thường.                                            | **Mở sẵn** trong Settings (tắt bằng `--no-experiments` hoặc bỏ chọn trên web).                     |
+| **Cài song song (Android)** | Package cố định, khó cài tách biệt nhiều bản.                                     | Tùy biến package name (vd: `com.discord.phoenix`) để **cài song song** với Discord gốc.            |
+| **Cơ chế cập nhật**         | Trình tự cập nhật chính thức từ Discord.                                          | Desktop CLI: **SEA Auto-Updater** có rollback; Android: cập nhật đè qua **Obtainium**.             |
+| **Độ ổn định**              | Cao — kênh phát hành ổn định chính thức.                                          | Thử nghiệm — nhánh Development/Alpha có thể gặp lỗi vặt hoặc thay đổi đột ngột.                    |
+
+---
+
+## 3. Bốn nhóm bản vá kỹ thuật cốt lõi
+
+Toàn bộ quá trình vá được thực hiện cục bộ trên binary tải từ máy chủ chính thức của Discord, không dùng proxy hay chỉnh sửa giao thức phía server.
+
+1. **Gỡ Access Gate** ([`src/native/host.ts`](src/native/host.ts), [`src/android/dex.ts`](src/android/dex.ts))
+    - Vá các cờ kiểm tra quyền truy cập Phoenix trong bảng cấu hình host nhị phân (`2026-11` đến `2027-03-phoenix-app-access` và biến thể `-desktop`).
+    - Trên Android vá thêm lớp `PhoenixLaunch` trong DEX, giữ nguyên độ dài lệnh để không lệch nhánh nhảy.
+2. **Vô hiệu hóa Build Expiry Timer** ([`src/desktop/expiry.ts`](src/desktop/expiry.ts))
+    - Định vị hai nhánh kiểm tra thời hạn (14 ngày / cảnh báo 7 ngày) và ép đi theo nhánh `disabled`.
+    - Hỗ trợ đầy đủ **ELF** (Linux), **PE** (Windows) và **Mach-O** (macOS) trên cả **x64** và **ARM64**.
+3. **Mở sẵn panel Experiments** ([`src/desktop/experiments/settings.ts`](src/desktop/experiments/settings.ts))
+    - Nhận diện jump table chứa `DESKTOP_EXPERIMENTS`, `Build Overrides` và `Developer Options` để bật hiển thị trong Settings.
+    - Có script riêng [`scripts/patchExperimentSettings.ts`](scripts/patchExperimentSettings.ts) cho người đã có quyền Phoenix sẵn.
+4. **Đổi nhận diện, giữ nguyên danh tính app** ([`src/desktop/brand.ts`](src/desktop/brand.ts))
+    - Cập nhật tên hiển thị và icon thành **Discord Phoenix**, tắt stock updater gốc (`app-update.yml`, `delta_manifest.json`).
+    - Giữ nguyên `CFBundleIdentifier`, tên executable gốc và `StartupWMClass` để không làm mất dữ liệu tài khoản.
+
+> **Strict Mode:** Khác với bản ZIP thủ công (`--no-updater` chỉ cảnh báo nếu patch phụ lỗi), các bản managed desktop bắt buộc cả **Access Gate** lẫn **Build Expiry** phải vá thành công và vượt qua bước kiểm tra toàn vẹn trước khi kích hoạt.
+
+---
+
+## 4. Cấu trúc Desktop & Luồng Auto-Updater
+
+Bản build Desktop CLI mặc định đi kèm launcher độc lập **SEA (Single Executable Application)** — không cần cài Node.js sau khi build.
+
+```mermaid
+flowchart LR
+  S1["1. Manifest<br/>updates.discord.com"] --> S2["2. Tải & SHA-256<br/>full.distro"]
+  S2 --> S3["3. Xác minh gốc<br/>Team ID / Authenticode"]
+  S3 --> S4["4. Áp dụng bản vá<br/>Gate · Expiry · Experiments"]
+  S4 --> S5["5. Branding Phoenix<br/>& tắt stock updater"]
+  S5 --> S6["6. Ký lại & giữ quyền<br/>com.apple.security.*"]
+  S6 --> S7["7. Xuất bản nguyên tử<br/>versions/&lt;id&gt; → active/"]
+  S7 --> S8["8. Chạy & Rollback<br/>Crash &lt;10s → bản cũ"]
+```
+
+_Nếu mất mạng, sai SHA-256 hoặc chữ ký gốc không khớp → Hủy cập nhật và giữ nguyên bản đang hoạt động._
+
+### Cấu trúc thư mục Managed & chuỗi quyền TCC trên macOS
+
+```text
+Discord Phoenix/
+├── Discord Phoenix            # Launcher SEA (mở app từ đây)
+├── updater.json               # Lưu Team ID / Identity ký
+├── current.json               # Con trỏ bản current / previous
+├── current.previous.json      # Bản dự phòng phục hồi
+├── rejected.json              # Ghim bỏ qua bản lỗi
+├── leases/                    # Khóa chống ghi đè khi đang chạy
+├── updater.log                # Log xoay vòng (1 MB)
+├── versions/<id>/             # Các bản build bất biến
+└── active/Discord Phoenix.app # Đường dẫn chạy ổn định (macOS)
+```
+
+```mermaid
+flowchart TB
+  W["1. Outer Wrapper (/Applications/Discord Phoenix.app)<br/>macOS tccd kiểm tra quyền tại đây — cần UsageDescription + audio-input / camera"] --> L["2. SEA Launcher (~/Library/.../Discord Phoenix)<br/>Kiểm tra cập nhật, tạo lease & khởi chạy app bên trong"]
+  L --> I["3. Inner App (active/Discord Phoenix.app)<br/>darwin.ts tự giữ com.apple.security.* trên app & helper"]
+```
+
+Đường dẫn mặc định khi chạy Node CLI:
+
+- **macOS:** `~/Applications/Discord Phoenix`
+- **Windows:** `%LOCALAPPDATA%\DiscordPhoenix`
+- **Linux:** `${XDG_DATA_HOME:-~/.local/share}/discord-phoenix`
+
+---
+
+## 5. Hệ sinh thái đa nền tảng & Android (Obtainium)
+
+<p align="center">
+  <img src="assets/docs/ecosystem-devices.jpg" alt="Hệ sinh thái đa nền tảng" width="100%" />
+</p>
+
+```mermaid
+flowchart LR
+  A["4 Split APKs<br/>base · arch · density · lang"] --> B["Vá Native & DEX<br/>liblibdiscord_wasm_host.so / libapp.so<br/>+ PhoenixLaunch"]
+  B --> C["Gộp tài nguyên<br/>editManifest() · mergeResources()<br/>com.discord.phoenix"]
+  C --> D["Ký cố định<br/>ANDROID_SIGNING_KEY"]
+  D --> E["GitHub Release<br/>android-&lt;version&gt; → Obtainium"]
+```
+
+### Ma trận hỗ trợ nền tảng
+
+| Nền tảng / Kiến trúc            | Gói phát hành       | Auto-Updater | Ghi chú xác minh & ký                                                                 |
+| :------------------------------ | :------------------ | :----------- | :------------------------------------------------------------------------------------ |
+| macOS · Apple Silicon (`arm64`) | `.zip` (managed)    | Có (SEA)     | Xác minh Team ID `53Q6R32WPB`, giữ entitlements `com.apple.security.*`.               |
+| macOS · Intel (`x64`)           | `.zip` (managed)    | Có (SEA)     | Giống macOS arm64; mặc định ký ad-hoc `-` trong CI.                                   |
+| Linux · `x64` & `arm64`         | `.tar.gz` (managed) | Có (SEA)     | Xác minh qua HTTPS Discord + SHA-256 manifest + toàn vẹn file.                        |
+| Windows · `x64`                 | `.zip` (managed)    | Có điều kiện | Dùng updater khi cấu hình thumbprint Authenticode; ngược lại fallback `--no-updater`. |
+| Windows · `arm64`               | `.zip` (manual)     | Thủ công     | Luôn dùng `--no-updater` cho đến khi hoàn tất cổng kiểm thử SEA native.               |
+| Android · `arm64_v8a`           | `.apk` (đã gộp)     | Obtainium    | Gói `com.discord.phoenix` (`xxhdpi`, `en`); đã fix lỗi đăng xuất Discord 361.4+.      |
+
+> **Sửa lỗi đăng xuất trên Android 361.4 / 361.5+:** Rich Presence đi qua dịch vụ RPC tích hợp sẵn của Phoenix. Patcher không còn chép session token vào cache RPC cũ, khắc phục lỗi bị đăng xuất khi mở lại app ([issue #72](https://github.com/Vendicated/DiscordPhoenixPatcher/issues/72)).
+
+---
+
+## 6. Hướng dẫn bắt đầu nhanh
+
+Cần cài **Node.js 26 trở lên**, sau đó chạy trong thư mục mã nguồn:
+
+### Desktop (mặc định có Auto-Updater & Experiments)
 
 ```sh
 node scripts/patchDesktop.ts
+# Mở file chạy "Discord Phoenix" (hoặc "Discord Phoenix.exe") ở thư mục đầu ra.
+# Bỏ Experiments: thêm --no-experiments | Xuất ZIP: --output phoenix.zip
 ```
 
-The desktop patcher disables Phoenix's local build expiry timer. Managed builds also include a launcher that checks Discord's official Phoenix Development manifest and installs compatible updates automatically.
-
-It also enables Experiments in Settings by default. Uncheck the option on the website or pass `--no-experiments` in the CLI to skip it. Legacy app-only builds (`--no-updater`) continue with warnings for optional patch failures; updater-managed builds require the access-gate and expiry patches to succeed.
-
-| Platform | Executable inside the output directory |
-| -------- | -------------------------------------- |
-| Linux    | `DiscordDevelopment`                   |
-| macOS    | `Discord Development.app`              |
-| Windows  | `DiscordDevelopment.exe`               |
-
-For update-enabled builds, open the `Discord Phoenix` launcher in the output root instead of running the versioned executable directly. The executable names above apply to legacy `--no-updater` output.
-
-To patch an already downloaded `full.distro` instead of downloading it again (works offline), use `--no-updater` for legacy output, or provide `--version` for a managed build:
+Quản lý cập nhật và khôi phục:
 
 ```sh
-node scripts/patchDesktop.ts --input full.distro --sha256 sha256-... --output discord-phoenix --no-updater
+node scripts/updateDesktop.ts --check       # Chỉ kiểm tra manifest, không tải hay mở app
+node scripts/updateDesktop.ts --no-launch   # Tải & cài đặt bản mới nhưng không mở app
+node scripts/updateDesktop.ts --rollback    # Quay lại và ghim bản hoạt động trước đó
 ```
 
-### Automatic desktop updates
-
-The default CLI directory and ZIP builds include a self-contained `Discord Phoenix` launcher (`Discord Phoenix.exe` on Windows). No Node installation is needed after building. Building the launcher requires Node 26 with ESM SEA support; if a Homebrew/host build disables SEA, `scripts/buildUpdater.ts` downloads the matching official Node runtime and verifies it against Node's published SHA-256 metadata. The launcher:
-
-1. Checks only Discord's official Phoenix Development channel.
-2. Verifies the original Discord publisher before modifying the package where the OS supports it.
-3. Applies the access-gate, expiry, Experiments, and Phoenix branding changes.
-4. Signs the patched app with your configured certificate, then activates it after verification.
-5. Keeps the current and previous working versions. Failed updates leave the current version usable.
-
-For an existing patched app, import it explicitly instead of moving system directories automatically:
+Import bản đã patch sẵn:
 
 ```sh
 node scripts/updateDesktop.ts --import "/path/to/existing/app" --import-version 2.0.102043 --trust-existing
 ```
 
-`--trust-existing` is only for an already patched build that you trust. Without it, import applies the strict native patches itself and rejects unsupported input.
-
-Useful commands:
+Vá offline từ file `full.distro` có sẵn:
 
 ```sh
-node scripts/updateDesktop.ts --check       # Check only; do not download or launch
-node scripts/updateDesktop.ts --no-launch   # Update without launching
-node scripts/updateDesktop.ts --rollback    # Restore and pin the previous version
+node scripts/patchDesktop.ts --input full.distro --sha256 sha256-... --output discord-phoenix --no-updater
 ```
 
-Managed installations use `~/Applications/Discord Phoenix` on macOS, `%LOCALAPPDATA%\\DiscordPhoenix` on Windows, and `${XDG_DATA_HOME:-~/.local/share}/discord-phoenix` on Linux. A packaged SEA launcher uses the folder containing the launcher, so the whole managed folder can be moved. The Node CLI uses these per-user roots by default. Publisher IDs and signing identities are stored in `updater.json` beside the launcher so later launches do not depend on terminal environment variables. macOS launches through a stable `active/Discord Phoenix.app` path while retaining immutable versions for recovery. Logs are stored in `updater.log` and rotated at 1 MB. Close the app before rollback or activation of a pending update.
+### Android APK & Obtainium
 
-Publisher verification and signing configuration:
+```sh
+node scripts/patchAndroid.ts \
+  --architecture arm64_v8a \
+  --density xxhdpi \
+  --language en \
+  --package com.discord.phoenix \
+  --output phoenix.apk
+```
 
-- macOS: set `PHOENIX_DISCORD_TEAM_ID` to Discord's trusted Apple Team ID. `PHOENIX_CODESIGN_IDENTITY` selects the certificate used after patching; the default `-` is ad-hoc signing for local, non-quarantined builds.
-- Windows: set `PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT` to Discord's trusted Authenticode thumbprint. Set `PHOENIX_SIGNTOOL_CERTIFICATE_NAME` to sign patched output with a certificate from the user's certificate store.
-- Linux: the loose directory format has no separate publisher signature. Updates rely on Discord HTTPS, the manifest hash, strict archive validation, and full-file integrity checks.
+Để tự động cập nhật trên Android, thêm `https://github.com/SmithWinter/DiscordPhoenixPatcher` vào **Obtainium** và lọc tệp theo regex: `Discord-Phoenix-android-.*\.apk`.
 
-Windows ARM64 is manual-only until its native SEA release gate passes. Every other updater-enabled target must pass the native workflow in `.github/workflows/updater.yml`. Browser-generated ZIP downloads are app-only and do not include automatic updates; use a CLI managed build for that feature.
-
-### Enabling Experiments
-
-You can also just enable experiments without patching the gate. This is useful if you already have Phoenix access and just want to enable Experiments.
+### Chỉ bật Experiments
 
 ```sh
 node scripts/patchExperimentSettings.ts ./DiscordPhoenix.AppImage ./output
 ```
 
-### Building for Android
+### Biến môi trường xác minh & ký ứng dụng
 
-Discord 361.4 and 361.5 route Rich Presence requests to Phoenix’s built-in RPC service. The patcher no longer copies your session token into the legacy cache. If an older build [signed you out on restart](https://github.com/Vendicated/DiscordPhoenixPatcher/issues/72), update and sign in again.
+| Nền tảng    | Biến môi trường                                                                  | Mục đích                                                                                             |
+| :---------- | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| **macOS**   | `PHOENIX_DISCORD_TEAM_ID`<br/>`PHOENIX_CODESIGN_IDENTITY`                        | Team ID tin cậy của Discord khi xác minh; chứng chỉ dùng để ký lại sau khi vá (mặc định `-` ad-hoc). |
+| **Windows** | `PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT`<br/>`PHOENIX_SIGNTOOL_CERTIFICATE_NAME` | Thumbprint Authenticode của Discord; chứng chỉ từ kho người dùng để ký bản đã vá.                    |
+| **Android** | `ANDROID_SIGNING_KEY` (GitHub Secret)                                            | Nội dung JSON của `cli-signing-key.json` để giữ chữ ký cố định qua mọi bản phát hành.                |
 
-Run the following command. Adjust the architecture, density, package name, and output file as needed.
+### Chạy website cục bộ
 
 ```sh
-node scripts/patchAndroid.ts --architecture arm64_v8a --density xxhdpi --language en --package com.discord.phoenix --output phoenix.apk
+pnpm dev
 ```
 
-### Automatic GitHub Releases & Obtainium
+---
 
-The workflow in `.github/workflows/release.yml` checks Discord's official Phoenix channels daily (and supports manual `workflow_dispatch` with an optional `force` input):
+## 7. Lưu ý & hạn chế
 
-- Android builds are published under `android-<version>` using the repository secret `ANDROID_SIGNING_KEY` (the JSON contents of `cli-signing-key.json`) so updates keep the same signature and install over existing builds.
-- Desktop builds are published under `desktop-<version>` across macOS, Linux, and Windows. Windows x64 uses the updater when `PHOENIX_DISCORD_CERTIFICATE_THUMBPRINT` is configured; otherwise it falls back to a manual `--no-updater` package. Windows ARM64 is always manual-only.
-- On Android, add `https://github.com/SmithWinter/DiscordPhoenixPatcher` in **Obtainium** and filter releases/assets for `Discord-Phoenix-android-.*\.apk` to receive update notifications and install updates in place.
+- **Không phải sản phẩm chính thức của Discord:** Đây là công cụ cộng đồng; hãy cân nhắc rủi ro khi dùng nhánh Development/Alpha trên tài khoản chính.
+- **Bản ZIP từ website không có Auto-Updater:** Muốn tự động cập nhật và rollback, hãy build bằng CLI hoặc tải từ GitHub Releases.
+- **Quyền Micro & Camera trên macOS:** Nếu bọc thêm app wrapper bên ngoài bundle quản lý, wrapper đó phải khai báo đủ `NSMicrophoneUsageDescription`, `NSCameraUsageDescription` và entitlements `com.apple.security.device.audio-input` / `com.apple.security.device.camera`.
+- **Windows ARM64:** Hiện vẫn ở chế độ cập nhật thủ công (`--no-updater`).
